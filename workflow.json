@@ -1,0 +1,575 @@
+{
+  "nodes": [
+    {
+      "id": "36b3446a-17c6-4f4f-9f63-cde2d2eef79d",
+      "name": "Run Check Now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1080,
+        160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "4589311a-86fa-4780-b435-d109125f5846",
+      "name": "Check Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -1080,
+        40
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5781fb7e-135a-4cef-8de6-e4b68e4a6263",
+      "name": "Client and Alert Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -840,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c={clientKey:'CLIENT_KEY',adMetricsUrl:'https://api.example.com/ad-metrics',crmLeadsUrl:'https://api.example.com/leads',alertWebhookUrl:'https://hooks.example.com/agency-alerts',lookbackHours:24,dataLagMinutes:60,minSpendWithoutLead:0,minSpendForLeadGap:0,maxLeadLossRatePercent:0,responseSlaMinutes:0};\nconst fail=m=>{throw new Error('Ad spend setup: '+m);};\nif(!/^[A-Za-z0-9_-]{2,80}$/.test(c.clientKey)||c.clientKey==='CLIENT_KEY')fail('Replace CLIENT_KEY with a stable client identifier.');\nconst goodUrl=s=>{try{const u=new URL(s);return u.protocol==='https:'&&u.hostname!=='api.example.com'&&u.hostname!=='hooks.example.com';}catch{return false;}};\nif(!goodUrl(c.adMetricsUrl)||!goodUrl(c.crmLeadsUrl)||!goodUrl(c.alertWebhookUrl))fail('Enter HTTPS endpoints for advertising metrics, CRM leads and alerts.');\nif(!Number.isInteger(c.lookbackHours)||c.lookbackHours<1||c.lookbackHours>168)fail('Select a window between one hour and seven days.');\nif(!Number.isInteger(c.dataLagMinutes)||c.dataLagMinutes<0||c.dataLagMinutes>1440)fail('Set a valid reporting delay for the connected platforms.');\nif(!Number.isFinite(c.minSpendWithoutLead)||c.minSpendWithoutLead<=0||!Number.isFinite(c.minSpendForLeadGap)||c.minSpendForLeadGap<=0)fail('Set positive spend thresholds for both campaign alerts.');\nif(!Number.isFinite(c.maxLeadLossRatePercent)||c.maxLeadLossRatePercent<=0||c.maxLeadLossRatePercent>100)fail('Set the lead gap percentage above zero and at most 100.');\nif(!Number.isInteger(c.responseSlaMinutes)||c.responseSlaMinutes<1||c.responseSlaMinutes>10080)fail('Set a response deadline between one minute and seven days.');\nconst now=new Date(),end=new Date(now.getTime()-c.dataLagMinutes*60000),start=new Date(end.getTime()-c.lookbackHours*3600000);\nconst startAt=start.toISOString(),endAt=end.toISOString(),dayKey=now.toISOString().slice(0,10);\nconst add=(url,k,v)=>url+(url.includes('?')?'&':'?')+k+'='+encodeURIComponent(v);\nreturn [{json:{...c,startAt,endAt,dayKey,adRequestUrl:add(add(c.adMetricsUrl,'start_at',startAt),'end_at',endAt),crmRequestUrl:add(add(c.crmLeadsUrl,'created_after',startAt),'created_before',endAt)}}];"
+      }
+    },
+    {
+      "id": "8d4e67aa-081c-46c2-9ee1-34be631801e0",
+      "name": "Initialize Alert Log",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -600,
+        100
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "agency_ad_spend_early_warnings",
+        "columns": {
+          "column": [
+            {
+              "name": "alert_key",
+              "type": "string"
+            },
+            {
+              "name": "client_key",
+              "type": "string"
+            },
+            {
+              "name": "platform",
+              "type": "string"
+            },
+            {
+              "name": "campaign_id",
+              "type": "string"
+            },
+            {
+              "name": "alert_type",
+              "type": "string"
+            },
+            {
+              "name": "severity",
+              "type": "string"
+            },
+            {
+              "name": "observed_value",
+              "type": "string"
+            },
+            {
+              "name": "threshold_value",
+              "type": "string"
+            },
+            {
+              "name": "window_start",
+              "type": "string"
+            },
+            {
+              "name": "window_end",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "checked_at",
+              "type": "string"
+            },
+            {
+              "name": "detail",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "12118fdb-3bb7-4e16-a373-3e6ba1289ab6",
+      "name": "Read Campaign Metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -360,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $(\"Client and Alert Settings\").first().json.adRequestUrl }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "id": "7fbfa58e-77e9-4e4f-93dc-69f27a31771a",
+      "name": "Read CRM Leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -120,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $(\"Client and Alert Settings\").first().json.crmRequestUrl }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "id": "66fe5eeb-b00c-4641-8620-ff6d31121d72",
+      "name": "Detect Spend and Follow-Up Risks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        120,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c=$('Client and Alert Settings').first().json,a=$('Read Campaign Metrics').first().json,r=$input.first().json,now=new Date().toISOString();const event=(platform,campaign,type,severity,observed,threshold,detail)=>({json:{alert_key:c.clientKey+'|'+(platform||'system')+'|'+(campaign||'all')+'|'+type+'|'+c.dayKey,client_key:c.clientKey,platform:platform||'',campaign_id:campaign||'',alert_type:type,severity,observed_value:(observed&&typeof observed==='object'?JSON.stringify(observed):String(observed??'')),threshold_value:(threshold&&typeof threshold==='object'?JSON.stringify(threshold):String(threshold??'')),window_start:c.startAt,window_end:c.endAt,status:'ready_to_notify',checked_at:now,detail,isAlert:true}});const system=(type,detail)=>[event('','',type,'review','', '',detail)];\nconst bad=x=>Boolean(x?.error)||!Number.isInteger(x?.statusCode)||x.statusCode<200||x.statusCode>=300;if(bad(a))return system('ad_metrics_api_error','Advertising API read failed. Campaign risk could not be calculated.');if(bad(r))return system('crm_api_error','CRM read failed. Lead gaps and response delays could not be calculated.');const ads=a.body?.data,leads=r.body?.data;if(!Array.isArray(ads))return system('ad_metrics_schema_error','Expected a data array from the advertising API.');if(!Array.isArray(leads))return system('crm_schema_error','Expected a data array from the CRM.');const more=x=>Boolean(x?.next||x?.nextPage||x?.next_page||x?.has_more===true||x?.pagination?.next);if(more(a.body)||more(r.body))return system('pagination_incomplete','More pages detected. Retrieve all records before checking spend.');\nconst norm=x=>String(x??'').trim(),key=(p,campaign)=>norm(p).toLowerCase()+'|'+norm(campaign);const campaigns=new Map(),seenSpend=new Set();for(const x of ads){const p=norm(x?.platform),id=norm(x?.campaign_id),currency=norm(x?.currency).toUpperCase(),spend=Number(x?.spend),platformLeads=Number(x?.platform_leads);if(!p||!id||!/^[A-Z]{3}$/.test(currency)||!Number.isFinite(spend)||spend<0||!Number.isInteger(platformLeads)||platformLeads<0)return system('invalid_ad_metrics','Missing or invalid advertising data. Campaign assessment stopped.');const k=key(p,id);if(seenSpend.has(k))return system('duplicate_campaign_metrics','Duplicate campaign in this window. Check aggregation to avoid double counting.');seenSpend.add(k);campaigns.set(k,{platform:p,campaign_id:id,currency,spend,platform_leads:platformLeads,crm_leads:0});}\nconst ids=new Set(),crmCampaigns=new Map(),events=[];const createdFrom=Date.parse(c.startAt),createdTo=Date.parse(c.endAt);for(const x of leads){const id=norm(x?.id),p=norm(x?.platform),campaign=norm(x?.campaign_id),createdRaw=norm(x?.created_at),created=Date.parse(createdRaw);if(!id||!p||!campaign||!Number.isFinite(created)||!/(Z|[+-]\\d{2}:\\d{2})$/i.test(createdRaw))return system('invalid_crm_lead','Incomplete CRM record or invalid timestamp. Campaign comparison stopped.');if(created<createdFrom||created>=createdTo)continue;if(ids.has(id))return system('duplicate_crm_lead','Duplicate lead ID. Resolve duplicates before calculating the gap.');ids.add(id);const k=key(p,campaign);crmCampaigns.set(k,(crmCampaigns.get(k)||0)+1);const age=Date.now()-created;const firstRaw=norm(x?.first_contact_at),first=firstRaw?Date.parse(firstRaw):NaN;if(firstRaw&&(!Number.isFinite(first)||first>Date.now()))return system('invalid_first_contact','Invalid or future first contact timestamp. Review response timing.');const deadline=created+c.responseSlaMinutes*60000;if(firstRaw&&first>deadline){events.push(event(p,campaign,'late_first_contact','medium',{lead_id:id,minutes_late:Math.ceil((first-deadline)/60000)},c.responseSlaMinutes,'First contact occurred after the deadline.'));}else if(!firstRaw&&age>=c.responseSlaMinutes*60000){events.push(event(p,campaign,'overdue_no_first_contact','high',{lead_id:id,age_minutes:Math.floor(age/60000)},c.responseSlaMinutes,'The response deadline passed without a recorded human contact.'));}}\nfor(const [k,x] of campaigns){x.crm_leads=crmCampaigns.get(k)||0;if(x.spend>=c.minSpendWithoutLead&&x.platform_leads===0)events.push(event(x.platform,x.campaign_id,'spend_without_platform_lead','high',x.spend,c.minSpendWithoutLead,'Spend reached the threshold without a platform lead.'));if(x.spend>=c.minSpendForLeadGap&&x.platform_leads>0&&x.crm_leads<x.platform_leads){const lost=x.platform_leads-x.crm_leads,rate=lost/x.platform_leads*100;if(rate>=c.maxLeadLossRatePercent)events.push(event(x.platform,x.campaign_id,'platform_to_crm_lead_gap','high',{platform_leads:x.platform_leads,crm_leads:x.crm_leads,missing:lost,loss_percent:Number(rate.toFixed(2))},c.maxLeadLossRatePercent,'The CRM lead gap reached the configured threshold.'));}}\nconst unique=new Map();for(const e of events){const j=e.json;const prev=unique.get(j.alert_key);if(!prev||j.severity==='high')unique.set(j.alert_key,e);}return [...unique.values()];"
+      }
+    },
+    {
+      "id": "4ca5329f-6a65-45af-875a-5146c77e9d2c",
+      "name": "Skip Logged Daily Alerts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        360,
+        100
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "agency_ad_spend_early_warnings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "alert_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.alert_key }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c7a6bb2c-2d38-47e3-a30b-715a48e83b06",
+      "name": "Notify Agency Team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        600,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Client and Alert Settings\").first().json.alertWebhookUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.alert_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": false,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "id": "7e761df2-634e-41a6-a523-d22c9a0ff3ce",
+      "name": "Check Alert Acceptance",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sent=$input.all(),alerts=$('Skip Logged Daily Alerts').all(),now=new Date().toISOString();return sent.map((item,i)=>{const a=alerts[i]?.json??{},r=item.json??{},b=r.body??{};const accepted=!r.error&&Number.isInteger(r.statusCode)&&r.statusCode>=200&&r.statusCode<300&&(b.accepted===true||b.status==='accepted'||Boolean(b.alert_id));return {json:{...a,status:accepted?'alert_sent':'notification_uncertain_review',checked_at:now,detail:accepted?a.detail+' The destination acknowledged the alert.':a.detail+' Delivery uncertain. Check the team channel before retrying.'}};});"
+      }
+    },
+    {
+      "id": "dbd0b938-76ba-4ec1-9ae5-cf33519ce7a8",
+      "name": "Save Alert Result",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1080,
+        100
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "agency_ad_spend_early_warnings"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "alert_key": "={{ $json.alert_key }}",
+            "client_key": "={{ $json.client_key }}",
+            "platform": "={{ $json.platform }}",
+            "campaign_id": "={{ $json.campaign_id }}",
+            "alert_type": "={{ $json.alert_type }}",
+            "severity": "={{ $json.severity }}",
+            "observed_value": "={{ typeof $json.observed_value === 'object' ? JSON.stringify($json.observed_value) : $json.observed_value }}",
+            "threshold_value": "={{ typeof $json.threshold_value === 'object' ? JSON.stringify($json.threshold_value) : $json.threshold_value }}",
+            "window_start": "={{ $json.window_start }}",
+            "window_end": "={{ $json.window_end }}",
+            "status": "={{ $json.status }}",
+            "checked_at": "={{ $json.checked_at }}",
+            "detail": "={{ $json.detail }}"
+          },
+          "schema": [
+            {
+              "id": "alert_key",
+              "displayName": "alert_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "client_key",
+              "displayName": "client_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "campaign_id",
+              "displayName": "campaign_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "alert_type",
+              "displayName": "alert_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "severity",
+              "displayName": "severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "observed_value",
+              "displayName": "observed_value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "threshold_value",
+              "displayName": "threshold_value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "window_start",
+              "displayName": "window_start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "window_end",
+              "displayName": "window_end",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "checked_at",
+              "displayName": "checked_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "id": "3ee840bf-e8be-43fa-97dc-337d9c21b0cb",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -840,
+        380
+      ],
+      "parameters": {
+        "width": 1600,
+        "height": 560,
+        "content": "## Ad Spend Early Warning\n1. Set the client key, three HTTPS endpoints, spend thresholds, lead gap percentage and response deadline in Client and Alert Settings.\n2. Connect HTTP credentials. Align both data sources to the same time window and aggregate one row per platform and campaign.\n3. Manual runs can send alerts. Test with a sandbox webhook and verify the acknowledgement before enabling the 30-minute schedule.\n4. Review the audit log before retrying uncertain alerts. The workflow never changes budgets or pauses campaigns."
+      }
+    }
+  ],
+  "connections": {
+    "Run Check Now": {
+      "main": [
+        [
+          {
+            "node": "Client and Alert Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Client and Alert Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client and Alert Settings": {
+      "main": [
+        [
+          {
+            "node": "Initialize Alert Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Initialize Alert Log": {
+      "main": [
+        [
+          {
+            "node": "Read Campaign Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Campaign Metrics": {
+      "main": [
+        [
+          {
+            "node": "Read CRM Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CRM Leads": {
+      "main": [
+        [
+          {
+            "node": "Detect Spend and Follow-Up Risks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Spend and Follow-Up Risks": {
+      "main": [
+        [
+          {
+            "node": "Skip Logged Daily Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Logged Daily Alerts": {
+      "main": [
+        [
+          {
+            "node": "Notify Agency Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Agency Team": {
+      "main": [
+        [
+          {
+            "node": "Check Alert Acceptance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Alert Acceptance": {
+      "main": [
+        [
+          {
+            "node": "Save Alert Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "timezone": "Asia/Riyadh"
+  },
+  "active": false,
+  "name": "Ad Spend Early Warning"
+}
